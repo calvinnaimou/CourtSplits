@@ -1,0 +1,16 @@
+# Scheduler for the live-season refresh (design doc §4.3.9).
+# Deploy:  npx wrangler@4 deploy        (from this folder)
+# Secret:  GITHUB_TOKEN, set only in Cloudflare (wrangler secret put) --
+#          a fine-grained token for this repository with Actions: read and write.
+name = "courtsplits-scheduler"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+workers_dev = false
+
+[triggers]
+# Minute 30 of every hour 09:00-16:00 UTC = 4:30 AM-11:30 AM Eastern in winter
+# (5:30 AM-12:30 PM in summer). One trigger.
+crons = ["30 9-16 * * *"]
+
+[observability]
+enabled = true

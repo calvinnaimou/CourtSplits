@@ -1,0 +1,52 @@
+# Live-season refresh (design doc docs/design/live-season-refresh.md, §4.3.8).
+#
+# Started only by workflow_dispatch: the Cloudflare Worker in
+# cloudflare/scheduler/ dispatches it at minute 30 of 09:00-16:00 UTC, and it
+# can be run by hand from the Actions tab. No inputs, no schedule, no push or
+# pull_request trigger.
+#
+# The job runs in the `production` Environment, whose deployment-branch rule
+# allows only `main`; every pipeline secret is an Environment secret, so a
+# run on any other branch fails before a secret is exposed. The pipeline
+# itself also refuses to write unless this commit is still the head of main
+# (stale_revision).
+#
+# No artifacts and no caches: downloads go to $RUNNER_TEMP and vanish with
+# the runner. The run summary holds counts, dates, game IDs and names only.
+name: refresh-live-data
+
+on:
+  workflow_dispatch: {}
+
+concurrency:
+  group: refresh-live-data
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+
+      - run: pip install -r requirements-pipeline.txt
+
+      - name: Refresh
+        run: python -m pipeline.orchestrator
+        env:
+          PIPELINE_DATABASE_URL: ${{ secrets.PIPELINE_DATABASE_URL }}
+          GDRIVE_SERVICE_ACCOUNT_JSON: ${{ secrets.GDRIVE_SERVICE_ACCOUNT_JSON }}
+          GDRIVE_PLAYER_FOLDER_ID: ${{ secrets.GDRIVE_PLAYER_FOLDER_ID }}
+          GDRIVE_TEAM_FOLDER_ID: ${{ secrets.GDRIVE_TEAM_FOLDER_ID }}
+          HEALTHCHECKS_PING_URL: ${{ secrets.HEALTHCHECKS_PING_URL }}
+          GITHUB_TOKEN: ${{ github.token }}
