@@ -5,6 +5,13 @@
   margin: 16px 0 0 24px;
 }
 
+/* "Data through ..." freshness line under the logo -- deliberately quiet. */
+.data-status {
+  margin: 4px 0 0 24px;
+  font-size: 0.8rem;
+  color: var(--text-dim);
+}
+
 .page {
   padding: 24px;
   max-width: 1600px;

@@ -1,9 +1,11 @@
 import type {
+  DataStatus,
   GameDetail,
   PlayerQueryRequest,
   PlayerSeasonRequest,
   PlayerSeasonResult,
   QueryResult,
+  SeasonsResponse,
   TeamInfo,
   TeamQueryRequest,
 } from "./types";
@@ -80,4 +82,12 @@ export function queryTeam(body: TeamQueryRequest): Promise<QueryResult> {
 
 export function getGameDetail(gameId: number): Promise<GameDetail> {
   return request(`/games/${gameId}`);
+}
+
+export function listSeasons(): Promise<SeasonsResponse> {
+  return request("/seasons");
+}
+
+export function getDataStatus(): Promise<DataStatus> {
+  return request("/data-status");
 }

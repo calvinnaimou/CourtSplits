@@ -3,9 +3,20 @@ import os
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 
 from engine.analytics import log_query
-from engine.data import player_boxscore, team_boxscore, teams
+from engine.data import (
+    available_seasons,
+    bind_request,
+    data_status,
+    live_configured,
+    player_boxscore,
+    refresh_if_due,
+    team_boxscore,
+    teams,
+    unbind_request,
+)
 from engine.game_detail import game_detail
 from engine.query import (
     NotFoundError,
@@ -31,6 +42,24 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def bind_data_snapshot(request: Request, call_next):
+    """Pins one consistent data snapshot for the whole request (design doc
+    §2.8 rule 5), so a live-data refresh landing mid-request can't mix two
+    dataset versions in one response. The version check itself does
+    network I/O, so it runs in a worker thread; the binding is set here, in
+    the request's own context, which Starlette copies into the thread that
+    runs each (sync) route. No-op without DATABASE_URL."""
+    if not live_configured():
+        return await call_next(request)
+    await run_in_threadpool(refresh_if_due)
+    token = bind_request()
+    try:
+        return await call_next(request)
+    finally:
+        unbind_request(token)
 
 
 @app.get("/health")
@@ -117,6 +146,7 @@ def player_query(req: PlayerQueryRequest, request: Request) -> dict:
         season_type=req.season_type,
         page=req.page,
         page_size=req.page_size,
+        season=req.season,
     )
 
 
@@ -126,6 +156,7 @@ def player_season_route(req: PlayerSeasonRequest) -> dict:
         player_boxscore(),
         player_name=req.player_name,
         season_type=req.season_type,
+        season=req.season,
     )
 
 
@@ -164,7 +195,23 @@ def team_query(req: TeamQueryRequest, request: Request) -> dict:
         line_filters=[lf.model_dump() for lf in req.line_filters] if req.line_filters else None,
         page=req.page,
         page_size=req.page_size,
+        season=req.season,
     )
+
+
+@app.get("/seasons")
+def list_seasons() -> dict:
+    """Seasons in the served data, newest first; the newest is the default
+    for every search screen."""
+    seasons = available_seasons()
+    return {"seasons": seasons, "default": seasons[0] if seasons else None}
+
+
+@app.get("/data-status")
+def get_data_status() -> dict:
+    """Inputs for the frontend's "Data through ..." label. Dates, outcome
+    names and season labels only -- no game data."""
+    return data_status()
 
 
 @app.get("/games/{game_id}")

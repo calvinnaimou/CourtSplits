@@ -50,6 +50,7 @@ class PlayerQueryRequest(BaseModel):
     days_rest_bucket: str | None = None
     current_team_only: bool = True
     season_type: str = "both"  # "regular" | "playoffs" | "both"
+    season: str | None = None  # None = latest season, "all", or e.g. "2025-26"
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=50, ge=1, le=500)
 
@@ -57,6 +58,7 @@ class PlayerQueryRequest(BaseModel):
 class PlayerSeasonRequest(BaseModel):
     player_name: str
     season_type: str = "regular"  # "regular" | "playoffs" | "both"
+    season: str | None = None  # None = latest season, "all", or e.g. "2025-26"
 
 
 class TeamQueryRequest(BaseModel):
@@ -78,5 +80,6 @@ class TeamQueryRequest(BaseModel):
     # `conditions` hit within that group — e.g. "when this team was getting
     # at least +6.5, how often did they cover?"
     line_filters: list[Condition] | None = None
+    season: str | None = None  # None = latest season, "all", or e.g. "2025-26"
     page: int = Field(default=1, ge=1)
     page_size: int = Field(default=50, ge=1, le=500)

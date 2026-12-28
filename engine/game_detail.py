@@ -21,9 +21,14 @@ def _clean(value):
     return value
 
 
+# Added in memory by engine/data.py for the season filter; kept out of the
+# box score so this response is exactly what it was before seasons existed.
+_HIDDEN_COLUMNS = {"season"}
+
+
 def _clean_records(df: pd.DataFrame) -> list[dict]:
     return [
-        {col: _clean(val) for col, val in record.items()}
+        {col: _clean(val) for col, val in record.items() if col not in _HIDDEN_COLUMNS}
         for record in df.to_dict("records")
     ]
 
@@ -44,7 +49,7 @@ def game_detail(game_id: int) -> dict:
         )
         team_dnps = dnp_rows[dnp_rows["team"] == team_name]
         teams[team_name] = {
-            "team_stats": {k: _clean(v) for k, v in trow.to_dict().items()},
+            "team_stats": {k: _clean(v) for k, v in trow.to_dict().items() if k not in _HIDDEN_COLUMNS},
             "players": _clean_records(team_players),
             "dnp": _clean_records(team_dnps[["player_name", "status", "reason"]]),
         }

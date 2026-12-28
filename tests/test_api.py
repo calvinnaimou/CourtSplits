@@ -1,3 +1,6 @@
+import pytest
+
+
 def test_list_players(api_client):
     r = api_client.get("/players")
     assert r.status_code == 200
@@ -325,3 +328,40 @@ def test_player_query_games_omit_full_game_stats(api_client):
     game = r.json()["games"][0]
     assert "full_game_stats" not in game
     assert game["game_id"] > 0
+
+
+# --- seasons and data status (design doc §4.3.4) -------------------------------
+
+def test_seasons_endpoint_without_database(api_client):
+    assert api_client.get("/seasons").json() == {"seasons": ["2025-26"], "default": "2025-26"}
+
+
+def test_data_status_without_database(api_client):
+    body = api_client.get("/data-status").json()
+    assert body == {
+        "live_configured": False, "live_available": False, "status_confirmed": False,
+        "active_season": None, "data_through": None, "last_checked_at": None,
+        "last_outcome": None, "seasons": ["2025-26"],
+    }
+
+
+@pytest.mark.parametrize("season", [None, "2025-26", "all"])
+def test_season_parameter_passes_through(api_client, season):
+    payload = {"conditions": [{"metric": "pts", "threshold": 30}]}
+    baseline = api_client.post("/players/query", json=payload).json()
+    if season is not None:
+        payload["season"] = season
+    assert api_client.post("/players/query", json=payload).json() == baseline
+    team = {"team_name": "Boston", **({"season": season} if season else {})}
+    assert api_client.post("/teams/query", json=team).status_code == 200
+
+
+def test_unknown_season_is_400_on_every_route(api_client):
+    name = api_client.get("/players").json()[0]
+    for path, body in [
+        ("/players/query", {"conditions": [{"metric": "pts", "threshold": 30}], "season": "1999-00"}),
+        ("/teams/query", {"team_name": "Boston", "season": "1999-00"}),
+        ("/players/season", {"player_name": name, "season": "1999-00"}),
+    ]:
+        res = api_client.post(path, json=body)
+        assert res.status_code == 400 and "unknown season" in res.json()["detail"]

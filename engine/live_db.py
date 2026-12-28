@@ -2,12 +2,23 @@
 Historical seasons come from the committed parquet files instead --
 engine/data.py combines both. This module is only ever touched when
 DATABASE_URL is set; importing it is always safe (psycopg is imported
-lazily inside fetch_live_rows(), never at module load), so local dev, CI,
-and the existing test suite are unaffected when there's no database."""
+lazily inside the fetch functions, never at module load), so local dev, CI,
+and the existing test suite are unaffected when there's no database.
+
+Two reads, with very different costs (design doc §2.8):
+  fetch_status()   -- one tiny query: the global dataset_version plus each
+                      live season's freshness fields. Run at most once a
+                      minute, while handling a request.
+  fetch_snapshot() -- every row of all three live tables, read inside ONE
+                      read-only REPEATABLE READ transaction together with
+                      dataset_version, so the three tables always come from
+                      the same validated load. Run only when dataset_version
+                      has changed (or on a cold start).
+Both return None on any failure -- a database hiccup degrades to the last
+good data (or historical-only), never a 500.
+"""
 
 import logging
-import threading
-import time
 
 import pandas as pd
 
@@ -41,10 +52,12 @@ _DTYPES = {
         "days_rest_raw": "string", "is_home": "bool", "days_rest_bucket": "string",
         "pra": "int64", "pts_ast": "int64", "pts_reb": "int64", "reb_ast": "int64",
         "fg2m": "int64", "fg2a": "int64", "fg2_pct": "float64", "season_type": "string",
+        "season": "string",
     },
     "player_dnp": {
         "game_id": "int64", "team": "string", "opponent": "string",
         "player_id": "int64", "player_name": "string", "status": "string", "reason": "string",
+        "season": "string",
     },
     "team_boxscore": {
         "dataset": "string", "game_id": "int64", "team": "string", "venue": "string",
@@ -69,24 +82,53 @@ _DTYPES = {
         "opponent": "string", "opponent_points": "int64",
         "win": "bool", "margin": "int64", "combined_total": "int64", "season_type": "string",
         "covered_spread_closing": "bool", "covered_spread_opening": "bool",
+        "season": "string",
     },
 }
 
 
-def fetch_live_rows(table: str, database_url: str) -> pd.DataFrame | None:
-    """None on any failure (bad credentials, network, DB down) -- a live-DB
-    hiccup should degrade to historical-only, never 500 the API."""
+LIVE_TABLES = ("player_boxscore", "player_dnp", "team_boxscore")
+CONNECT_TIMEOUT_SECONDS = 5
+
+_STATUS_COLUMNS = (
+    "season", "loaded_version", "loaded_through", "verified_through",
+    "verified_through_version", "last_checked_at", "last_outcome", "last_message",
+)
+
+
+def _connect(database_url: str, repeatable_read: bool = False):
     import psycopg
 
+    conn = psycopg.connect(database_url, connect_timeout=CONNECT_TIMEOUT_SECONDS)
+    # Second guard on top of the API's read-only database role (§4.3.2):
+    # every transaction this module opens is READ ONLY.
+    conn.read_only = True
+    if repeatable_read:
+        conn.isolation_level = psycopg.IsolationLevel.REPEATABLE_READ
+    return conn
+
+
+def _read_status(cur) -> dict:
+    cur.execute("SELECT dataset_version FROM dataset_meta WHERE id = 1")
+    row = cur.fetchone()
+    version = int(row[0]) if row else 0
+    cur.execute(f"SELECT {', '.join(_STATUS_COLUMNS)} FROM refresh_state")
+    seasons = {r[0]: dict(zip(_STATUS_COLUMNS, r)) for r in cur.fetchall()}
+    return {"dataset_version": version, "seasons": seasons}
+
+
+def fetch_status(database_url: str) -> dict | None:
+    """{"dataset_version": int, "seasons": {season: {refresh_state fields}}},
+    or None on any failure."""
     try:
-        with psycopg.connect(database_url, connect_timeout=5) as conn, conn.cursor() as cur:
-            cur.execute(_SELECT[table])
-            columns = [d.name for d in cur.description]
-            rows = cur.fetchall()
+        with _connect(database_url) as conn, conn.cursor() as cur:
+            return _read_status(cur)
     except Exception:
-        logger.exception("live fetch failed for %s; serving historical-only", table)
+        logger.exception("live status check failed; keeping current data")
         return None
 
+
+def _typed_frame(table: str, columns: list[str], rows: list) -> pd.DataFrame:
     df = pd.DataFrame.from_records(rows, columns=columns)
     if df.empty:
         return df
@@ -95,22 +137,26 @@ def fetch_live_rows(table: str, database_url: str) -> pd.DataFrame | None:
     return df.astype(_DTYPES[table])
 
 
-class TTLCache:
-    """Re-computes at most once every ttl_seconds; a plain lru_cache would
-    serve stale-forever data since nothing ever invalidates it. Locked --
-    FastAPI runs sync route handlers in a threadpool, so .get() can race
-    across threads."""
-
-    def __init__(self, ttl_seconds: float):
-        self._ttl_seconds = ttl_seconds
-        self._lock = threading.Lock()
-        self._value = None
-        self._fetched_at: float | None = None
-
-    def get(self, fetch_fn):
-        with self._lock:
-            now = time.monotonic()
-            if self._fetched_at is None or (now - self._fetched_at) > self._ttl_seconds:
-                self._value = fetch_fn()
-                self._fetched_at = now
-            return self._value
+def fetch_snapshot(database_url: str) -> dict | None:
+    """{"version": int, "frames": {table: DataFrame}, "loaded_through":
+    {season: date}}, all read at one consistent point in time, or None on
+    any failure."""
+    try:
+        with _connect(database_url, repeatable_read=True) as conn, conn.cursor() as cur:
+            with conn.transaction():
+                status = _read_status(cur)
+                frames = {}
+                for table in LIVE_TABLES:
+                    cur.execute(_SELECT[table])
+                    columns = [d.name for d in cur.description]
+                    frames[table] = _typed_frame(table, columns, cur.fetchall())
+    except Exception:
+        logger.exception("live snapshot fetch failed; keeping current data")
+        return None
+    return {
+        "version": status["dataset_version"],
+        "frames": frames,
+        "loaded_through": {
+            season: fields["loaded_through"] for season, fields in status["seasons"].items()
+        },
+    }

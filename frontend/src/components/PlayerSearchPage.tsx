@@ -2,12 +2,16 @@ import { useEffect, useMemo, useState } from "react";
 import { listPlayers, listPositions, listTeams, queryPlayer } from "../api/client";
 import type { Condition, QueryResult, SeasonType, TeamInfo } from "../api/types";
 import { RATE_FILTERS, STAT_FILTERS } from "../statFilters";
+import { useSeasonChoice } from "../useSeasonChoice";
 import Pagination from "./Pagination";
 import ResultsTable from "./ResultsTable";
+import SeasonField from "./SeasonField";
 
 interface Props {
-  onSelectPlayer: (playerName: string) => void;
+  // season: the Season picked here, so the player's page opens on it too.
+  onSelectPlayer: (playerName: string, season: string | undefined) => void;
   onSelectGame: (gameId: number) => void;
+  seasonsRefreshKey: number;
 }
 
 type StatFilterState = Record<string, { direction: "over" | "under"; value: string }>;
@@ -20,7 +24,7 @@ function sortPositions(positions: string[]): string[] {
   return [...positions].sort((a, b) => POSITION_ORDER.indexOf(a) - POSITION_ORDER.indexOf(b));
 }
 
-export default function PlayerSearchPage({ onSelectPlayer, onSelectGame }: Props) {
+export default function PlayerSearchPage({ onSelectPlayer, onSelectGame, seasonsRefreshKey }: Props) {
   const [players, setPlayers] = useState<string[]>([]);
   const [teams, setTeams] = useState<TeamInfo[]>([]);
   const [positions, setPositions] = useState<string[]>([]);
@@ -34,6 +38,7 @@ export default function PlayerSearchPage({ onSelectPlayer, onSelectGame }: Props
   const [venue, setVenue] = useState("");
   const [starter, setStarter] = useState("");
   const [seasonType, setSeasonType] = useState<SeasonType>("both");
+  const { options: seasonOptions, season, setSeason } = useSeasonChoice(seasonsRefreshKey);
   const [inclusive, setInclusive] = useState(true);
   const [statFilters, setStatFilters] = useState<StatFilterState>({});
 
@@ -85,6 +90,7 @@ export default function PlayerSearchPage({ onSelectPlayer, onSelectGame }: Props
         venue: (venue || undefined) as "H" | "R" | "N" | undefined,
         starter: starter === "" ? undefined : starter === "true",
         season_type: seasonType,
+        season,
         conditions: activeConditions,
         page,
       });
@@ -192,6 +198,8 @@ export default function PlayerSearchPage({ onSelectPlayer, onSelectGame }: Props
             <option value="playoffs">Playoffs</option>
           </select>
         </div>
+
+        <SeasonField id="season" options={seasonOptions} value={season} onChange={setSeason} />
       </div>
 
       <div className="stat-bar">
@@ -249,7 +257,11 @@ export default function PlayerSearchPage({ onSelectPlayer, onSelectGame }: Props
               <>{result.hits} occurrences matched</>
             )}
           </p>
-          <ResultsTable games={result.games} onSelectPlayer={onSelectPlayer} onSelectGame={onSelectGame} />
+          <ResultsTable
+            games={result.games}
+            onSelectPlayer={(name) => onSelectPlayer(name, season)}
+            onSelectGame={onSelectGame}
+          />
           <Pagination page={result.page} totalPages={result.total_pages} onChange={handleSearch} />
         </>
       )}

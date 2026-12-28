@@ -17,6 +17,7 @@ import math
 import pandas as pd
 
 from engine.errors import NotFoundError
+from engine.seasons import sorted_seasons
 
 DIRECTION_NAMES = {"over", "under", "equals"}
 DEFAULT_PAGE_SIZE = 50
@@ -64,10 +65,10 @@ TEAM_ROW_STAT_COLUMNS = [
 PLAYER_NON_METRIC_COLUMNS = {
     "dataset", "game_id", "date", "player_id", "player_name", "position",
     "team", "opponent", "venue", "starter", "is_home",
-    "days_rest_bucket", "season_type",
+    "days_rest_bucket", "season_type", "season",
 }
 TEAM_NON_METRIC_COLUMNS = {
-    "dataset", "game_id", "date", "team", "opponent", "venue", "season_type",
+    "dataset", "game_id", "date", "team", "opponent", "venue", "season_type", "season",
     "team_rest_days_raw", "crew_chief", "referee_umpire", "opening_odds",
     "line_movement_1", "line_movement_2", "line_movement_3", "closing_odds",
     "moneyline", "halftime", "box_score_url", "full_game_odds_url",
@@ -185,6 +186,28 @@ def _validate_opponent(df: pd.DataFrame, opponent: str | None) -> None:
         raise ValueError(f"unknown opponent: {opponent!r}")
 
 
+def _filter_season(df: pd.DataFrame, season: str | None) -> pd.DataFrame:
+    """season: None = the latest season in df, "all" = every season, else
+    one specific season label like "2025-26". Separate from season_type
+    (regular/playoffs/both), and always applied before any other filter."""
+    if "season" not in df.columns:
+        # Only a frame built by hand (tests) lacks it -- the data layer always
+        # adds it. Treat such a frame as a single, unnamed season.
+        if season in (None, "all"):
+            return df
+        raise ValueError(f"unknown season: {season!r}")
+    if season == "all":
+        return df
+    available = sorted_seasons(df["season"].unique())
+    if season is None:
+        if not available:
+            return df
+        season = available[0]
+    elif season not in available:
+        raise ValueError(f"unknown season: {season!r}, must be one of {available} or 'all'")
+    return df[df["season"] == season]
+
+
 def _filter_season_type(subset: pd.DataFrame, season_type: str) -> pd.DataFrame:
     if season_type not in SEASON_TYPES:
         raise ValueError(f"season_type must be one of {sorted(SEASON_TYPES)}")
@@ -202,17 +225,24 @@ def _apply_line_filters(subset: pd.DataFrame, line_filters: list[dict] | None) -
     shrinks the pool before hits get counted."""
     if not line_filters:
         return subset
-    valid_metrics = team_metrics(subset)
+    for lf in line_filters:
+        inclusive = lf.get("inclusive", True)
+        subset = subset[_comparator(lf.get("direction", "over"), inclusive)(subset[lf["metric"]], lf["threshold"])]
+    return subset
+
+
+def _validate_line_filters(df: pd.DataFrame, line_filters: list[dict] | None) -> None:
+    """Checked against the complete dataset (every season), like conditions,
+    so the season picked never changes what counts as a valid metric."""
+    if not line_filters:
+        return
+    valid_metrics = team_metrics(df)
     for lf in line_filters:
         metric = lf.get("metric")
         if metric not in valid_metrics:
             raise ValueError(f"unknown line_filter metric: {metric!r}, must be one of {valid_metrics}")
-        direction = lf.get("direction", "over")
-        if direction not in DIRECTION_NAMES:
+        if lf.get("direction", "over") not in DIRECTION_NAMES:
             raise ValueError(f"direction must be one of {sorted(DIRECTION_NAMES)}")
-        inclusive = lf.get("inclusive", True)
-        subset = subset[_comparator(direction, inclusive)(subset[metric], lf["threshold"])]
-    return subset
 
 
 def _combined_hits(subset: pd.DataFrame, conditions: list[dict]) -> pd.Series:
@@ -301,15 +331,22 @@ def query_player(
     season_type: str = "both",  # "regular" | "playoffs" | "both"
     page: int = 1,
     page_size: int = DEFAULT_PAGE_SIZE,
+    season: str | None = None,  # None = latest season, "all", or e.g. "2025-26"
 ) -> dict:
     """player_name is optional — omit it to search across every player (e.g.
     filter by team/position/date range/stat thresholds only). At least one
     numeric condition is still required either way; a player search with no
     stat filter at all isn't supported (unlike query_team).
 
+    season (None = the latest season in the data, "all" = every season)
+    is applied before everything else below. Names, metrics and other
+    inputs are still validated against every season, so a real player with
+    no games in the chosen season gets an empty result, not a 404.
+
     current_team_only (on by default) locks the search to whichever team the
-    player's most recent game in the full dataset was for, before any other
-    filter runs. Combine that with an explicit team= for a team they were
+    player's most recent game *within the selected season* was for, before
+    any other filter runs. Under season="all", a player traded in the
+    offseason therefore keeps only their current-team games. Combine that with an explicit team= for a team they were
     traded away from and you'll get zero rows, not their old-team games —
     current_team_only wins. Nobody's hit this in practice since the frontend
     never sends an explicit team for a pinned player, but it'd be a
@@ -324,12 +361,12 @@ def query_player(
     _validate_venue(venue)
     _validate_opponent(df, opponent)
     _validate_pagination(page, page_size)
+    if player_name is not None and player_name not in df["player_name"].unique():
+        raise NotFoundError(f"unknown player_name: {player_name!r}")
 
-    subset = df
+    subset = _filter_season(df, season)
 
     if player_name is not None:
-        if player_name not in df["player_name"].unique():
-            raise NotFoundError(f"unknown player_name: {player_name!r}")
         subset = subset[subset["player_name"] == player_name]
 
         if current_team_only and not subset.empty:
@@ -401,14 +438,19 @@ def query_player(
     )
 
 
-def player_season(df: pd.DataFrame, player_name: str, season_type: str = "regular") -> dict:
+def player_season(
+    df: pd.DataFrame, player_name: str, season_type: str = "regular", season: str | None = None
+) -> dict:
     """A player's full game log for one season scope, chronological, plus
     their averages across it — the "click a player's name" drill-down from
-    the search screen. season_type defaults to regular season only."""
+    the search screen. season_type defaults to regular season only; season
+    works as in query_player (a known player with no games in it gets an
+    empty log, not a 404)."""
     if player_name not in df["player_name"].unique():
         raise NotFoundError(f"unknown player_name: {player_name!r}")
 
-    subset = df[df["player_name"] == player_name]
+    subset = _filter_season(df, season)
+    subset = subset[subset["player_name"] == player_name]
     subset = _filter_season_type(subset, season_type)
     subset = subset.sort_values("date")
 
@@ -448,13 +490,15 @@ def query_team(
     line_filters: list[dict] | None = None,
     page: int = 1,
     page_size: int = DEFAULT_PAGE_SIZE,
+    season: str | None = None,  # None = latest season, "all", or e.g. "2025-26"
 ) -> dict:
     """team_name is optional — omit it to browse across every team. Unlike
     query_player, no numeric condition is required either; instead, at
     least one filter of any kind (team, opponent, home/away, back-to-back,
     team_rest_days, a non-default season_type, last_n_games, a condition, or
     a line_filter) must be given, so an entirely unfiltered "every game
-    ever" search isn't possible.
+    ever" search isn't possible. season doesn't count as one of those
+    filters; it's applied first, as in query_player.
 
     games is paginated the same way as query_player — sample_size/hits/
     conditions describe the full matching pool, only the games list is
@@ -468,11 +512,14 @@ def query_team(
     if team_name is not None and team_name not in df["team"].unique():
         raise NotFoundError(f"unknown team_name: {team_name!r}")
     _validate_conditions(df, conditions, require_nonempty=False)
+    _validate_line_filters(df, line_filters)
     _validate_home_away(home_away)
     _validate_opponent(df, opponent)
     _validate_pagination(page, page_size)
 
-    subset = df if team_name is None else df[df["team"] == team_name]
+    subset = _filter_season(df, season)
+    if team_name is not None:
+        subset = subset[subset["team"] == team_name]
 
     subset = _filter_season_type(subset, season_type)
 

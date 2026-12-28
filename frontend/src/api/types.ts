@@ -33,6 +33,8 @@ export interface PlayerQueryRequest {
   days_rest_bucket?: string | null;
   current_team_only?: boolean;
   season_type?: SeasonType;
+  // A label like "2025-26", or "all". Omitted = the latest season.
+  season?: string;
   page?: number;
   page_size?: number;
 }
@@ -40,6 +42,8 @@ export interface PlayerQueryRequest {
 export interface PlayerSeasonRequest {
   player_name: string;
   season_type?: SeasonType;
+  // A label like "2025-26", or "all". Omitted = the latest season.
+  season?: string;
 }
 
 export interface TeamQueryRequest {
@@ -54,6 +58,8 @@ export interface TeamQueryRequest {
   back_to_back?: boolean | null;
   team_rest_days?: string | null; // "1" | "2" | "3+" | "B2B"
   season_type?: SeasonType;
+  // A label like "2025-26", or "all". Omitted = the latest season.
+  season?: string;
   line_filters?: Condition[] | null;
   page?: number;
   page_size?: number;
@@ -145,4 +151,21 @@ export interface TeamInfo {
   short_name: string;
   conference: string;
   division: string;
+}
+
+export interface SeasonsResponse {
+  seasons: string[]; // newest first
+  default: string | null;
+}
+
+// GET /data-status -- inputs for the "Data through ..." label.
+export interface DataStatus {
+  live_configured: boolean;
+  live_available: boolean;
+  status_confirmed: boolean;
+  active_season: string | null;
+  data_through: string | null; // "YYYY-MM-DD"
+  last_checked_at: string | null; // ISO timestamp
+  last_outcome: "current" | "pending" | "blocked_data" | "error" | null;
+  seasons: string[];
 }

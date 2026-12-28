@@ -2,16 +2,19 @@ import { useEffect, useMemo, useState } from "react";
 import { listTeamMetrics, listTeamPeriods, listTeamRestDays, listTeams, queryTeam } from "../api/client";
 import type { Condition, QueryResult, SeasonType, TeamInfo } from "../api/types";
 import { TEAM_STAT_FILTERS } from "../teamStatFilters";
+import { useSeasonChoice } from "../useSeasonChoice";
 import Pagination from "./Pagination";
+import SeasonField from "./SeasonField";
 import TeamResultsTable from "./TeamResultsTable";
 
 interface Props {
   onSelectGame: (gameId: number) => void;
+  seasonsRefreshKey: number;
 }
 
 type FilterState = Record<string, { direction: "over" | "under"; value: string }>;
 
-export default function TeamSearchPage({ onSelectGame }: Props) {
+export default function TeamSearchPage({ onSelectGame, seasonsRefreshKey }: Props) {
   const [teams, setTeams] = useState<TeamInfo[]>([]);
   const [periods, setPeriods] = useState<string[]>([]);
   const [restDayOptions, setRestDayOptions] = useState<string[]>([]);
@@ -42,6 +45,7 @@ export default function TeamSearchPage({ onSelectGame }: Props) {
   const [overtimeFilter, setOvertimeFilter] = useState<"" | "none" | "ot1" | "ot2" | "any">("");
   const [win, setWin] = useState("");
   const [seasonType, setSeasonType] = useState<SeasonType>("both");
+  const { options: seasonOptions, season, setSeason } = useSeasonChoice(seasonsRefreshKey);
   const [lastNGames, setLastNGames] = useState("");
   const [inclusive, setInclusive] = useState(true);
   const [statFilters, setStatFilters] = useState<FilterState>({});
@@ -133,7 +137,8 @@ export default function TeamSearchPage({ onSelectGame }: Props) {
   }, [teamName, favoriteFilter, overtimeFilter, teamRestDays, includeB2BFrontLeg]);
 
   // A team alone is a valid search on its own; if no team is picked, at
-  // least one other filter is required (enforced again server-side).
+  // least one other filter is required (enforced again server-side). The
+  // Season picker deliberately doesn't count -- it always has a value.
   const hasAnyFilter =
     !!teamName ||
     !!opponent ||
@@ -158,6 +163,7 @@ export default function TeamSearchPage({ onSelectGame }: Props) {
         // (and more precisely), so don't also apply the plain B2B-only match.
         team_rest_days: teamRestDays === "B2B" && includeB2BFrontLeg ? undefined : teamRestDays || undefined,
         season_type: seasonType,
+        season,
         line_filters: activeLineFilters.length > 0 ? activeLineFilters : undefined,
         page,
       });
@@ -284,6 +290,8 @@ export default function TeamSearchPage({ onSelectGame }: Props) {
             <option value="playoffs">Playoffs</option>
           </select>
         </div>
+
+        <SeasonField id="team-season" options={seasonOptions} value={season} onChange={setSeason} />
 
         <div className="field">
           <label htmlFor="team-last-n">Last N games</label>

@@ -3,8 +3,11 @@ Lets you answer "how many queries" and "how many distinct visitors" without
 any accounts or sessions -- a visitor is approximated by a salted hash of
 their IP address, never the raw IP itself.
 
-Like engine/live_db.py, this only does anything when DATABASE_URL is set;
-unset, log_query() is a no-op, so local dev/CI/tests are unaffected. A
+OFF unless ANALYTICS_ENABLED is exactly "true" AND DATABASE_URL is set.
+DATABASE_URL alone isn't enough: production sets it for live-season data,
+and that must not quietly start writing visitor rows (design doc §1.6.9).
+Production never sets ANALYTICS_ENABLED, so log_query() is a no-op there,
+as it is in local dev/CI/tests. A
 logging failure (DB down, bad credentials) is caught and swallowed here --
 an API response should never fail because analytics couldn't be written.
 """
@@ -39,10 +42,11 @@ def _client_ip(request: Request) -> str:
 
 def log_query(request: Request, endpoint: str) -> None:
     """Fire-and-forget: records one row (endpoint, visitor_hash, timestamp)
-    to Postgres. No-ops without DATABASE_URL; swallows any failure so a
-    logging hiccup never turns into a 500 for the actual request."""
+    to Postgres. No-ops unless analytics is explicitly enabled; swallows
+    any failure so a logging hiccup never turns into a 500 for the actual
+    request."""
     database_url = os.environ.get("DATABASE_URL")
-    if not database_url:
+    if os.environ.get("ANALYTICS_ENABLED") != "true" or not database_url:
         return
 
     visitor_hash = _visitor_hash(_client_ip(request))
