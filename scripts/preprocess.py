@@ -90,6 +90,22 @@ def apply_position_overrides(position: pd.Series, player_name: pd.Series) -> pd.
     espn = player_name.map(ESPN_POSITIONS).fillna(normalized_name.map(_NORMALIZED_ESPN_POSITIONS))
     return bref.fillna(missing).fillna(espn).fillna(position)
 
+
+def position_sources(player_name: pd.Series) -> pd.Series:
+    """Which layer of apply_position_overrides() each name's position comes
+    from: "bref", "missing", "espn" or "raw". Same lookups, same order --
+    used by the live-data validator to warn about players who only have a
+    fallback (less detailed) position."""
+    normalized_name = player_name.map(_normalize_name)
+
+    def found(exact: dict, normalized: dict) -> pd.Series:
+        return player_name.map(exact).fillna(normalized_name.map(normalized)).notna()
+
+    source = pd.Series("raw", index=player_name.index)
+    source = source.mask(found(ESPN_POSITIONS, _NORMALIZED_ESPN_POSITIONS), "espn")
+    source = source.mask(found(_MISSING_PLAYERS_POSITIONS, _NORMALIZED_MISSING_PLAYERS_POSITIONS), "missing")
+    return source.mask(found(_BREF_POSITIONS, _NORMALIZED_BREF_POSITIONS), "bref")
+
 PLAYER_FILE = RAW / "2025-2026-NBA_Player_BoxScore-Dataset.xlsx"
 TEAM_FILE = RAW / "2025-2026_NBA_Team_BoxScore-Stats.xlsx"
 

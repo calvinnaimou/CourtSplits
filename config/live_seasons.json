@@ -1,0 +1,8 @@
+{
+  "active_season": "2026-27",
+  "first_game_date": "2026-10-20",
+  "file_patterns": {
+    "player": "^(\\d{2})-(\\d{2})-(\\d{4})-nba-season-player-feed\\.xlsx$",
+    "team":   "^(\\d{2})-(\\d{2})-(\\d{4})-nba-season-team-feed\\.xlsx$"
+  }
+}

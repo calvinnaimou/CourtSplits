@@ -1,0 +1,5 @@
+# The refresh pipeline (GitHub Actions only). The app itself needs only
+# requirements.txt; pipeline/drive.py imports these inside its functions.
+-r requirements.txt
+google-api-python-client==2.204.1
+google-auth==2.63.7
